@@ -1,0 +1,308 @@
+/* =========================
+   Markdown 基础
+========================= */
+
+:deep(.markdown-body) {
+  color: #24292f;
+  font-size: 14px;
+  line-height: 1.7;
+  word-break: break-word;
+}
+
+:deep(.markdown-body > :first-child) {
+  margin-top: 0;
+}
+
+:deep(.markdown-body > :last-child) {
+  margin-bottom: 0;
+}
+
+
+/* =========================
+   标题
+========================= */
+
+:deep(.markdown-body h1),
+:deep(.markdown-body h2),
+:deep(.markdown-body h3),
+:deep(.markdown-body h4),
+:deep(.markdown-body h5),
+:deep(.markdown-body h6) {
+  margin-top: 20px;
+  margin-bottom: 10px;
+  color: #1f2328;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+:deep(.markdown-body h1) {
+  font-size: 24px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #d8dee4;
+}
+
+:deep(.markdown-body h2) {
+  font-size: 20px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #eaeef2;
+}
+
+:deep(.markdown-body h3) {
+  font-size: 17px;
+}
+
+:deep(.markdown-body h4) {
+  font-size: 15px;
+}
+
+
+/* =========================
+   段落
+========================= */
+
+:deep(.markdown-body p) {
+  margin: 8px 0;
+}
+
+
+/* =========================
+   列表
+========================= */
+
+:deep(.markdown-body ul),
+:deep(.markdown-body ol) {
+  margin: 8px 0;
+  padding-left: 24px;
+}
+
+:deep(.markdown-body li) {
+  margin: 4px 0;
+}
+
+:deep(.markdown-body li > p) {
+  margin: 4px 0;
+}
+
+
+/* =========================
+   引用
+========================= */
+
+:deep(.markdown-body blockquote) {
+  margin: 12px 0;
+  padding: 8px 14px;
+  border-left: 4px solid #d0d7de;
+  background: #f6f8fa;
+  color: #57606a;
+}
+
+:deep(.markdown-body blockquote > :first-child) {
+  margin-top: 0;
+}
+
+:deep(.markdown-body blockquote > :last-child) {
+  margin-bottom: 0;
+}
+
+
+/* =========================
+   分割线
+========================= */
+
+:deep(.markdown-body hr) {
+  margin: 20px 0;
+  border: 0;
+  border-top: 1px solid #d8dee4;
+}
+
+
+/* =========================
+   行内代码
+========================= */
+
+:deep(.markdown-body :not(pre) > code) {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #f1f2f3;
+  color: #cf222e;
+  font-family:
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Monaco,
+    Consolas,
+    monospace;
+  font-size: 13px;
+}
+/* =========================
+   代码块
+========================= */
+
+:deep(.code-block) {
+  margin: 14px 0;
+  overflow: hidden;
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+  background: #f6f8fa;
+}
+
+
+/* 代码头部 */
+
+:deep(.code-header) {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  border-bottom: 1px solid #d8dee4;
+  background: #f6f8fa;
+}
+
+
+/* 语言名称 */
+
+:deep(.code-language) {
+  color: #57606a;
+  font-size: 12px;
+  font-family:
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Monaco,
+    Consolas,
+    monospace;
+}
+
+
+/* 复制按钮 */
+
+:deep(.code-copy-btn) {
+  padding: 3px 8px;
+  border: 1px solid #d0d7de;
+  border-radius: 5px;
+  background: #fff;
+  color: #57606a;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+:deep(.code-copy-btn:hover) {
+  background: #f3f4f6;
+  color: #24292f;
+}
+
+
+/* =========================
+   highlight.js
+========================= */
+
+:deep(.code-block pre) {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  background: transparent;
+}
+
+:deep(.code-block pre code.hljs) {
+  display: block;
+  padding: 0;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1.6;
+  font-family:
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Monaco,
+    Consolas,
+    monospace;
+}
+
+
+/* =========================
+   代码滚动条
+========================= */
+
+:deep(.code-block pre::-webkit-scrollbar) {
+  height: 8px;
+}
+
+:deep(.code-block pre::-webkit-scrollbar-thumb) {
+  border-radius: 4px;
+  background: #c1c7cd;
+}
+
+:deep(.code-block pre::-webkit-scrollbar-track) {
+  background: transparent;
+}
+
+
+/* =========================
+   表格
+========================= */
+
+:deep(.markdown-body table) {
+  width: 100%;
+  margin: 14px 0;
+  border-collapse: collapse;
+  display: block;
+  overflow-x: auto;
+}
+
+:deep(.markdown-body th),
+:deep(.markdown-body td) {
+  padding: 8px 12px;
+  border: 1px solid #d0d7de;
+  text-align: left;
+  white-space: nowrap;
+}
+
+:deep(.markdown-body th) {
+  background: #f6f8fa;
+  font-weight: 600;
+}
+
+:deep(.markdown-body tr:nth-child(even)) {
+  background: #fafbfc;
+}
+
+
+/* =========================
+   链接
+========================= */
+
+:deep(.markdown-body a) {
+  color: #0969da;
+  text-decoration: none;
+  word-break: break-all;
+}
+
+:deep(.markdown-body a:hover) {
+  text-decoration: underline;
+}
+
+
+/* =========================
+   图片
+========================= */
+
+:deep(.markdown-body img.chat-image) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 10px 0;
+  border-radius: 8px;
+  cursor: zoom-in;
+}
+
+
+/* =========================
+   加粗
+========================= */
+
+:deep(.markdown-body strong) {
+  color: #1f2328;
+  font-weight: 600;
+}

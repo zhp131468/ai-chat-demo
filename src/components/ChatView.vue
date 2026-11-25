@@ -29,7 +29,11 @@
         <div v-else class="ai-msg msg-box">
           <div class="msg-label">AI助手</div>
           <div class="msg-text ai-content" @click="handleRenderedClick">
-            <div v-if="item.loading && !item.content && !(item.images && item.images.length)" class="thinking-bubble" aria-busy="true">
+            <div
+              v-if="item.loading && !item.content && !(item.images && item.images.length)"
+              class="thinking-bubble"
+              aria-busy="true"
+            >
               <span class="thinking-text">正在思考</span>
               <span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>
             </div>
@@ -55,7 +59,9 @@
       <div class="context-panel" :class="{ active: visualContextUrl }">
         <div class="context-left">
           <div class="context-label">{{ visualContextLabel }}</div>
-          <div v-if="visualContextUrl" class="context-desc">继续发送文字会基于当前图片调用视觉模型。</div>
+          <div v-if="visualContextUrl" class="context-desc">
+            继续发送文字会基于当前图片调用视觉模型。
+          </div>
           <div v-else class="context-desc">未选择图片时，会走纯文本对话。</div>
         </div>
         <div class="context-actions">
@@ -67,7 +73,9 @@
             :preview-src-list="[visualContextUrl]"
             preview-teleported
           />
-          <el-button v-if="visualContextUrl" size="small" @click="switchToTextMode">切回纯文本</el-button>
+          <el-button v-if="visualContextUrl" size="small" @click="switchToTextMode"
+            >切回纯文本</el-button
+          >
         </div>
       </div>
 
@@ -89,7 +97,13 @@
       />
 
       <div class="input-actions">
-        <input ref="imageInputRef" class="hidden-file-input" type="file" accept="image/*" @change="handleImageChange" />
+        <input
+          ref="imageInputRef"
+          class="hidden-file-input"
+          type="file"
+          accept="image/*"
+          @change="handleImageChange"
+        />
         <el-button @click="triggerImageSelect">上传图片</el-button>
         <el-button class="send-btn" type="primary" @click="handleSend" :loading="loading && !streaming">
           发送
@@ -104,272 +118,332 @@
 </template>
 
 <script setup>
-import { computed, ref, nextTick, watch, onBeforeUnmount } from 'vue'
-import MarkdownIt from 'markdown-it'
-import { ElMessage } from 'element-plus'
-import { request } from '../utils/request'
-
+import { computed, ref, nextTick, watch, onBeforeUnmount } from 'vue';
+import MarkdownIt from 'markdown-it';
+import { ElMessage } from 'element-plus';
+import { request } from '../utils/request';
 const md = new MarkdownIt({
+  html: true,
   linkify: true,
-  breaks: true
-})
+  breaks: true,
+});
 
-md.renderer.rules.image = (tokens, idx) => {
-  const token = tokens[idx]
-  const src = token.attrGet('src') || ''
-  const alt = token.content || ''
-  const escapedSrc = md.utils.escapeHtml(src)
-  const escapedAlt = md.utils.escapeHtml(alt)
-  return `<img class="chat-image" src="${escapedSrc}" alt="${escapedAlt}" data-src="${escapedSrc}" loading="lazy" />`
-}
+const scrollRef = ref(null);
+const imageInputRef = ref(null);
+const inputText = ref('');
+const loading = ref(false);
+const streaming = ref(false);
+const chatList = ref([]);
+const selectedImage = ref(null);
+const editImageUrl = ref('');
+const imageElapsed = ref(0);
+let imageTimer = null;
+const previewVisible = ref(false);
+const previewUrl = ref('');
+let abortController = null;
+let shouldAutoScroll = true; // 标记是否应该自动滚动
 
-const scrollRef = ref(null)
-const imageInputRef = ref(null)
-const inputText = ref('')
-const loading = ref(false)
-const streaming = ref(false)
-const chatList = ref([])
-const selectedImage = ref(null)
-const editImageUrl = ref('')
-const imageElapsed = ref(0)
-let imageTimer = null
-const previewVisible = ref(false)
-const previewUrl = ref('')
-let abortController = null
-let shouldAutoScroll = true  // 标记是否应该自动滚动
-
-const visualContextUrl = computed(() => selectedImage.value?.dataUrl || editImageUrl.value || '')
+const visualContextUrl = computed(() => selectedImage.value?.dataUrl || editImageUrl.value || '');
 const visualContextLabel = computed(() => {
-  if (selectedImage.value?.dataUrl) return '当前编辑源：本次上传图片'
-  if (editImageUrl.value) return '当前编辑源：上一轮生成图片'
-  return '当前模式：纯文本对话'
-})
+  if (selectedImage.value?.dataUrl) return '当前编辑源：本次上传图片';
+  if (editImageUrl.value) return '当前编辑源：上一轮生成图片';
+  return '当前模式：纯文本对话';
+});
 
-const renderMarkdown = (str) => md.render(str || '')
-
+const renderMarkdown = (str) => md.render(str || '');
 const scrollToBottom = async () => {
-  if (!shouldAutoScroll) return  // 只有当标记为 true 时才自动滚动
-  
-  await nextTick()
+  if (!shouldAutoScroll) return; // 只有当标记为 true 时才自动滚动
+
+  await nextTick();
   if (scrollRef.value) {
-    scrollRef.value.scrollTop = scrollRef.value.scrollHeight
+    scrollRef.value.scrollTop = scrollRef.value.scrollHeight;
   }
-}
+};
 
 const handleScroll = () => {
-  if (!scrollRef.value) return
-  
+  if (!scrollRef.value) return;
+
   // 检查是否已经滚动到底部（留 50px 的容差）
-  const { scrollHeight, scrollTop, clientHeight } = scrollRef.value
-  const isAtBottom = scrollHeight - scrollTop - clientHeight < 50
-  
-  shouldAutoScroll = isAtBottom
-}
+  const { scrollHeight, scrollTop, clientHeight } = scrollRef.value;
+  const isAtBottom = scrollHeight - scrollTop - clientHeight < 50;
+
+  shouldAutoScroll = isAtBottom;
+};
 
 const openPreview = (src) => {
-  previewUrl.value = src
-  previewVisible.value = true
-}
+  previewUrl.value = src;
+  previewVisible.value = true;
+};
 
 const handleRenderedClick = (event) => {
-  const target = event.target instanceof Element ? event.target : null
-  if (!target) return
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return;
 
-  const imageNode = target.closest('img.chat-image')
+  const imageNode = target.closest('img.chat-image');
   if (imageNode) {
-    const src = imageNode.getAttribute('data-src') || imageNode.getAttribute('src') || ''
-    if (src) openPreview(src)
+    const src = imageNode.getAttribute('data-src') || imageNode.getAttribute('src') || '';
+    if (src) openPreview(src);
   }
-}
-
-watch(chatList, scrollToBottom, { deep: true })
+};
+watch(chatList, scrollToBottom, { deep: true });
 
 const stopStream = () => {
   if (abortController) {
-    abortController.abort()
-    abortController = null
+    abortController.abort();
+    abortController = null;
   }
-  streaming.value = false
-  loading.value = false
-}
+  streaming.value = false;
+  loading.value = false;
+};
 
 const triggerImageSelect = () => {
-  imageInputRef.value?.click()
-}
+  imageInputRef.value?.click();
+};
 
 const readFileAsDataUrl = (file) => {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result)
-    reader.onerror = () => reject(new Error('读取图片失败'))
-    reader.readAsDataURL(file)
-  })
-}
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.readAsDataURL(file);
+  });
+};
 
 const handleImageChange = async (event) => {
-  const file = event.target.files?.[0]
-  if (!file) return
+  const file = event.target.files?.[0];
+  if (!file) return;
 
   if (!file.type.startsWith('image/')) {
-    ElMessage.warning('请选择图片文件')
-    event.target.value = ''
-    return
+    ElMessage.warning('请选择图片文件');
+    event.target.value = '';
+    return;
   }
 
   if (file.size > 10 * 1024 * 1024) {
-    ElMessage.warning('图片不能大于 10MB')
-    event.target.value = ''
-    return
+    ElMessage.warning('图片不能大于 10MB');
+    event.target.value = '';
+    return;
   }
 
   try {
-    const dataUrl = await readFileAsDataUrl(file)
-    selectedImage.value = { file, name: file.name, dataUrl }
+    const dataUrl = await readFileAsDataUrl(file);
+    selectedImage.value = { file, name: file.name, dataUrl };
   } catch (err) {
-    ElMessage.error('图片读取失败')
+    ElMessage.error('图片读取失败');
   } finally {
-    event.target.value = ''
+    event.target.value = '';
   }
-}
+};
 
 const removeSelectedImage = () => {
-  selectedImage.value = null
-}
+  selectedImage.value = null;
+};
 
 const setEditImage = (url) => {
-  editImageUrl.value = url || ''
-}
+  editImageUrl.value = url || '';
+};
 
 const switchToTextMode = () => {
-  removeSelectedImage()
-  setEditImage('')
-}
+  removeSelectedImage();
+  setEditImage('');
+};
 
 const parseSseChunk = (chunk, sseBuffer, onData) => {
-  let buffer = sseBuffer + chunk
-  let frameEndIndex = buffer.indexOf('\n\n')
+  let buffer = sseBuffer + chunk;
+  let frameEndIndex = buffer.indexOf('\n\n');
 
   while (frameEndIndex !== -1) {
-    const frame = buffer.slice(0, frameEndIndex)
-    buffer = buffer.slice(frameEndIndex + 2)
+    const frame = buffer.slice(0, frameEndIndex);
+    buffer = buffer.slice(frameEndIndex + 2);
 
-    const dataLines = frame.split(/\r?\n/).filter((line) => line.startsWith('data:'))
+    const dataLines = frame.split(/\r?\n/).filter((line) => line.startsWith('data:'));
     for (const line of dataLines) {
-      const payload = line.replace(/^data:\s*/, '').trim()
-      if (payload) onData(payload)
+      const payload = line.replace(/^data:\s*/, '').trim();
+      if (payload) onData(payload);
     }
 
-    frameEndIndex = buffer.indexOf('\n\n')
+    frameEndIndex = buffer.indexOf('\n\n');
   }
 
-  return buffer
-}
-
+  return buffer;
+};
 const sendTextChat = async (prompt) => {
-  const aiMsgItem = { role: 'assistant', content: '', images: [], loading: true, status: '' }
-  const msgIndex = chatList.value.length
-  chatList.value.push(aiMsgItem)
+  // 1. 提取历史聊天记录
+  // 此时 handleSend 已经把当前用户消息加入 chatList
+  const historyMessages = chatList.value
+    .filter((item) => {
+      // 只保留 user 和 assistant
+      if (!['user', 'assistant'].includes(item.role)) {
+        return false;
+      }
 
-  let receivedText = ''
-  let sseBuffer = ''
-  let receivedFirstChunk = false
-  
-  // 打字机效果：字符队列
-  let charQueue = []
-  
+      // 过滤掉空消息、正在生成的消息
+      if (!item.content || !item.content.trim()) {
+        return false;
+      }
+
+      // 只发送已经完成的 AI 消息
+      if (item.role === 'assistant' && item.loading) {
+        return false;
+      }
+
+      return true;
+    })
+    .slice(-40) // 最多保留最近 40 条消息，约 20 轮对话
+    .map((item) => ({
+      role: item.role,
+      content: item.content
+    }));
+
+  console.log('[聊天上下文]', historyMessages);
+
+  // 2. 创建 AI 消息占位
+  const aiMsgItem = {
+    role: 'assistant',
+    content: '',
+    images: [],
+    loading: true,
+    status: ''
+  };
+
+  const msgIndex = chatList.value.length;
+  chatList.value.push(aiMsgItem);
+
+  let receivedText = '';
+  let sseBuffer = '';
+  let receivedFirstChunk = false;
+
+  // 打字机效果
+  let charQueue = [];
+  let typingTimer = null;
+
   const displayNextChar = () => {
-    if (charQueue.length === 0) return
-    
-    const char = charQueue.shift()
-    chatList.value[msgIndex].content += char
-    
-    // 递归调度，让浏览器在字符之间处理其他事件（如滚动）
-    setTimeout(displayNextChar, 20)
-  }
+    if (charQueue.length === 0) {
+      typingTimer = null;
+      return;
+    }
+
+    const char = charQueue.shift();
+
+    chatList.value[msgIndex].content += char;
+
+    typingTimer = setTimeout(displayNextChar, 30);
+  };
 
   const appendSseText = (textChunk) => {
     sseBuffer = parseSseChunk(textChunk, sseBuffer, (payload) => {
       if (payload === '[DONE]') {
-        stopStream()
-        return
+        chatList.value[msgIndex].loading = false;
+        streaming.value = false;
+        return;
       }
+
       if (!receivedFirstChunk) {
-        receivedFirstChunk = true
-        chatList.value[msgIndex].loading = false
+        receivedFirstChunk = true;
+        chatList.value[msgIndex].loading = false;
       }
-      // 把每个字符加入队列，而不是直接追加
+
       for (const char of payload) {
-        charQueue.push(char)
+        charQueue.push(char);
       }
-      displayNextChar()  // 触发逐字显示
-    })
+
+      if (!typingTimer) {
+        displayNextChar();
+      }
+    });
+  };
+
+  abortController = new AbortController();
+  streaming.value = true;
+  loading.value = true;
+
+  try {
+    await request.raw({
+      url: '/stream-chat',
+      method: 'post',
+
+      // 关键修改：发送完整历史记录
+      data: {
+        messages: historyMessages
+      },
+
+      headers: {
+        'Content-Type': 'application/json'
+      },
+
+      responseType: 'text',
+      timeout: 0,
+      signal: abortController.signal,
+
+      onDownloadProgress: (progressEvent) => {
+        const xhr = progressEvent.event?.target;
+        const responseText = xhr?.responseText || '';
+
+        const chunk = responseText.slice(receivedText.length);
+        receivedText = responseText;
+
+        if (chunk) {
+          appendSseText(chunk);
+        }
+      }
+    });
+
+    // 处理剩余缓冲数据
+    if (sseBuffer.trim()) {
+      parseSseChunk(sseBuffer + '\n\n', '', (payload) => {
+        if (payload === '[DONE]') {
+          chatList.value[msgIndex].loading = false;
+          streaming.value = false;
+          return;
+        }
+
+        for (const char of payload) {
+          charQueue.push(char);
+        }
+
+        if (!typingTimer) {
+          displayNextChar();
+        }
+      });
+    }
+  } catch (err) {
+    if (typingTimer) {
+      clearTimeout(typingTimer);
+    }
+
+    throw err;
   }
-
-  abortController = new AbortController()
-  streaming.value = true
-  loading.value = true
-
-  await request.raw({
-    url: '/stream-chat',
-    method: 'post',
-    data: { prompt },
-    headers: { 'Content-Type': 'application/json' },
-    responseType: 'text',
-    timeout: 0,
-    signal: abortController.signal,
-    onDownloadProgress: (progressEvent) => {
-      const xhr = progressEvent.event?.target
-      const responseText = xhr?.responseText || ''
-      const chunk = responseText.slice(receivedText.length)
-      receivedText = responseText
-      if (chunk) appendSseText(chunk)
-    }
-  })
-
-  // 处理剩余缓冲数据
-  parseSseChunk('', sseBuffer, (payload) => {
-    if (payload === '[DONE]') {
-      stopStream()
-      return
-    }
-    for (const char of payload) {
-      charQueue.push(char)
-    }
-    displayNextChar()
-  })
-}
-
-
+};
 const startImageTimer = () => {
-  imageElapsed.value = 0
+  imageElapsed.value = 0;
   imageTimer = setInterval(() => {
-    imageElapsed.value++
-  }, 1000)
-}
+    imageElapsed.value++;
+  }, 1000);
+};
 
 const stopImageTimer = () => {
   if (imageTimer) {
-    clearInterval(imageTimer)
-    imageTimer = null
+    clearInterval(imageTimer);
+    imageTimer = null;
   }
-}
+};
 
 const sendImageEdit = async (prompt, imageDataUrl) => {
-  const aiMsgItem = { 
-    role: 'assistant', 
-    content: '', 
-    images: [], 
-    loading: true, 
+  const aiMsgItem = {
+    role: 'assistant',
+    content: '',
+    images: [],
+    loading: true,
     status: '📤 图片上传完成'
-  }
-  chatList.value.push(aiMsgItem)
-  const msgIndex = chatList.value.length - 1
-  startImageTimer()
-  console.log('[状态1] 设置为上传完成', aiMsgItem.status)
+  };
+  chatList.value.push(aiMsgItem);
+  const msgIndex = chatList.value.length - 1;
+  startImageTimer();
+  console.log('[状态1] 设置为上传完成', aiMsgItem.status);
 
-  abortController = new AbortController()
-  loading.value = true
-  streaming.value = false
+  abortController = new AbortController();
+  loading.value = true;
+  streaming.value = false;
 
   // 立刻发起请求，不等待
   const responsePromise = request.post(
@@ -382,101 +456,100 @@ const sendImageEdit = async (prompt, imageDataUrl) => {
       timeout: 120000,
       signal: abortController.signal
     }
-  )
+  );
 
   // 在后台等 150ms 后再改状态
   setTimeout(() => {
-    console.log('[状态2] 准备设置为生成中，当前值：', chatList.value[msgIndex].status)
+    console.log('[状态2] 准备设置为生成中，当前值：', chatList.value[msgIndex].status);
     // 强制更新，通过赋值给chatList来触发Vue响应式
-    chatList.value[msgIndex].status = '🎨 AI正在生成图片...'
-    console.log('[状态2] 已设置为生成中，新值：', chatList.value[msgIndex].status)
-  }, 150)
+    chatList.value[msgIndex].status = '🎨 AI正在生成图片...';
+    console.log('[状态2] 已设置为生成中，新值：', chatList.value[msgIndex].status);
+  }, 150);
 
   try {
-    const response = await responsePromise
-    console.log('[状态3] 设置为完成')
-    chatList.value[msgIndex].content = response?.text || '图片已生成'
-    chatList.value[msgIndex].images = Array.isArray(response?.images) ? response.images : []
-    chatList.value[msgIndex].status = `✅ 图片生成完成，耗时 ${imageElapsed.value} 秒`
-    setEditImage(chatList.value[msgIndex].images[0] || imageDataUrl)
+    const response = await responsePromise;
+    console.log('[状态3] 设置为完成');
+    chatList.value[msgIndex].content = response?.text || '图片已生成';
+    chatList.value[msgIndex].images = Array.isArray(response?.images) ? response.images : [];
+    chatList.value[msgIndex].status = `✅ 图片生成完成，耗时 ${imageElapsed.value} 秒`;
+    setEditImage(chatList.value[msgIndex].images[0] || imageDataUrl);
   } catch (err) {
     if (err.name !== 'AbortError') {
-      console.log('[错误] 生成失败', err.message)
-      chatList.value[msgIndex].status = '❌ 生成失败，请重试'
-      chatList.value[msgIndex].content = err.message || '生成过程中出错'
+      console.log('[错误] 生成失败', err.message);
+      chatList.value[msgIndex].status = '❌ 生成失败，请重试';
+      chatList.value[msgIndex].content = err.message || '生成过程中出错';
     }
   } finally {
-    chatList.value[msgIndex].loading = false
-    stopImageTimer()
-    loading.value = false
-    abortController = null
+    chatList.value[msgIndex].loading = false;
+    stopImageTimer();
+    loading.value = false;
+    abortController = null;
   }
-}
+};
 
 const handleSend = async () => {
-  const text = inputText.value.trim()
-  const imageDataUrl = selectedImage.value?.dataUrl || editImageUrl.value || ''
+  const text = inputText.value.trim();
+  const imageDataUrl = selectedImage.value?.dataUrl || editImageUrl.value || '';
 
-  if (!text && !imageDataUrl) return
-  if (loading.value || streaming.value) return
+  if (!text && !imageDataUrl) return;
+  if (loading.value || streaming.value) return;
 
-  shouldAutoScroll = true  // 重置自动滚动标记
+  shouldAutoScroll = true; // 重置自动滚动标记
 
-  const displayText = text || '请帮我处理这张图片。'
+  const displayText = text || '请帮我处理这张图片。';
 
   chatList.value.push({
     role: 'user',
     content: displayText,
     imageUrl: imageDataUrl
-  })
+  });
 
-  inputText.value = ''
-  removeSelectedImage()
-  scrollToBottom()
+  inputText.value = '';
+  removeSelectedImage();
+  scrollToBottom();
 
-  loading.value = true
+  loading.value = true;
 
   try {
     if (imageDataUrl) {
-      await sendImageEdit(displayText, imageDataUrl)
+      await sendImageEdit(displayText, imageDataUrl);
     } else {
-      await sendTextChat(displayText)
+      await sendTextChat(displayText);
     }
   } catch (err) {
     if (err.name !== 'AbortError' && err.code !== 'ERR_CANCELED') {
-      stopStream()
-      const aiMsgItem = chatList.value[chatList.value.length - 1]
+      stopStream();
+      const aiMsgItem = chatList.value[chatList.value.length - 1];
       if (aiMsgItem && aiMsgItem.role === 'assistant') {
-        aiMsgItem.content = aiMsgItem.content || '连接失败，请检查后端服务是否启动。'
+        aiMsgItem.content = aiMsgItem.content || '连接失败，请检查后端服务是否启动。';
       }
-      console.error('请求异常', err)
+      console.error('请求异常', err);
     }
   } finally {
-    abortController = null
-    streaming.value = false
-    loading.value = false
+    abortController = null;
+    streaming.value = false;
+    loading.value = false;
     // 内容完全接收后，强制滚动到底部
-    await nextTick()
+    await nextTick();
     if (scrollRef.value) {
-      scrollRef.value.scrollTop = scrollRef.value.scrollHeight
+      scrollRef.value.scrollTop = scrollRef.value.scrollHeight;
     }
   }
-}
-
+};
 const clearChat = () => {
-  stopStream()
-  chatList.value = []
-  removeSelectedImage()
-  setEditImage('')
-  inputText.value = ''
-}
+  stopStream();
+  chatList.value = [];
+  removeSelectedImage();
+  setEditImage('');
+  inputText.value = '';
+};
 
 onBeforeUnmount(() => {
-  stopStream()
-  stopImageTimer()
-})
+  stopStream();
+  stopImageTimer();
+});
 </script>
-
+<style src="./markDown.css"></style>
 <style scoped>
 .chat-container {
   width: 100%;
@@ -554,10 +627,9 @@ onBeforeUnmount(() => {
   white-space: normal;
 }
 
-.markdown-body {
+/* .markdown-body {
   white-space: pre-wrap;
-}
-
+} */
 .assistant-images {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
@@ -749,25 +821,6 @@ onBeforeUnmount(() => {
 .hidden-file-input {
   display: none;
 }
-
-:deep(pre) {
-  background: #2d2d2d;
-  color: #fff;
-  padding: 10px;
-  border-radius: 6px;
-  overflow-x: auto;
-}
-
-:deep(code) {
-  background: #f0f0f0;
-  padding: 2px 4px;
-  border-radius: 3px;
-}
-
-:deep(pre code) {
-  background: transparent;
-}
-
 :deep(img.chat-image) {
   display: block;
   max-width: 100%;

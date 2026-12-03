@@ -49,7 +49,7 @@
               />
             </div>
             <div v-if="item.status" class="image-status">{{ item.status }}</div>
-            <div v-if="item.content" class="markdown-body" v-html="renderMarkdown(item.content)"></div>
+            <div v-if="item.content" class="markdown-body" v-html="getRenderedHtml(item)"></div>
           </div>
         </div>
       </div>
@@ -118,15 +118,11 @@
 </template>
 
 <script setup>
+import { renderMarkdown } from '../utils/markdown';
 import { computed, ref, nextTick, watch, onBeforeUnmount } from 'vue';
 import MarkdownIt from 'markdown-it';
 import { ElMessage } from 'element-plus';
 import { request } from '../utils/request';
-const md = new MarkdownIt({
-  html: true,
-  linkify: true,
-  breaks: true,
-});
 
 const scrollRef = ref(null);
 const imageInputRef = ref(null);
@@ -150,13 +146,94 @@ const visualContextLabel = computed(() => {
   return '当前模式：纯文本对话';
 });
 
-const renderMarkdown = (str) => md.render(str || '');
+// 用 WeakMap 缓存已完成消息的渲染结果，避免每次 patch 都重复 render
+const htmlCache = new WeakMap();
+
+const getRenderedHtml = (item) => {
+  if (!item?.content) return '';
+
+  // 已完成的消息：命中缓存直接返回
+  if (!item.loading) {
+    const cached = htmlCache.get(item);
+    if (cached && cached.content === item.content) return cached.html;
+    const html = renderMarkdown(item.content); // 这里改成正确的 renderMarkdown
+    htmlCache.set(item, { content: item.content, html });
+    return html;
+  }
+
+  // 流式中的消息：实时渲染，禁用行号（防止 DOM 标签被切断导致错位）
+  return renderMarkdown(item.content, { isStreaming: true });
+};
+// 增加复制代码处理
+const handleRenderedClick = async (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return;
+
+  const copyBtn = target.closest('.md-code-copy');
+  if (copyBtn) {
+    event.stopPropagation(); // 阻止事件冒泡
+    const raw = copyBtn.getAttribute('data-code') || '';
+
+    let code = '';
+    try {
+      code = decodeURIComponent(raw);
+    } catch {
+      code = raw;
+    }
+
+    // 现代浏览器 API
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(code);
+        ElMessage.success('代码已复制');
+        return;
+      } catch (err) {
+        console.warn('Clipboard API 失败，尝试降级方案');
+      }
+    }
+
+    // 降级方案（兼容 http 协议 / 内网 IP 访问等非安全环境）
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = code;
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const successful = document.execCommand('copy');
+      document.body.removeChild(ta);
+
+      if (successful) {
+        ElMessage.success('代码已复制');
+      } else {
+        ElMessage.error('复制失败，请手动选择复制');
+      }
+    } catch (err) {
+      ElMessage.error('复制失败，请手动选择复制');
+    }
+    return;
+  }
+
+  // 原有的图片预览逻辑
+  const imageNode = target.closest('img.chat-image');
+  if (imageNode) {
+    const src = imageNode.getAttribute('data-src') || imageNode.getAttribute('src') || '';
+    if (src) openPreview(src);
+  }
+};
 const scrollToBottom = async () => {
   if (!shouldAutoScroll) return; // 只有当标记为 true 时才自动滚动
 
   await nextTick();
   if (scrollRef.value) {
-    scrollRef.value.scrollTop = scrollRef.value.scrollHeight;
+    // scrollRef.value.scrollTop = scrollRef.value.scrollHeight;
+    // 使用原生平滑滚动，浏览器底层会优化重排
+    scrollRef.value.scrollTo({
+      top: scrollRef.value.scrollHeight,
+      behavior: 'auto' // 如果想平滑就改成 'smooth'，不过在打字机场景 'auto' 响应更及时
+    });
   }
 };
 
@@ -173,17 +250,6 @@ const handleScroll = () => {
 const openPreview = (src) => {
   previewUrl.value = src;
   previewVisible.value = true;
-};
-
-const handleRenderedClick = (event) => {
-  const target = event.target instanceof Element ? event.target : null;
-  if (!target) return;
-
-  const imageNode = target.closest('img.chat-image');
-  if (imageNode) {
-    const src = imageNode.getAttribute('data-src') || imageNode.getAttribute('src') || '';
-    if (src) openPreview(src);
-  }
 };
 watch(chatList, scrollToBottom, { deep: true });
 
@@ -256,9 +322,30 @@ const parseSseChunk = (chunk, sseBuffer, onData) => {
     const frame = buffer.slice(0, frameEndIndex);
     buffer = buffer.slice(frameEndIndex + 2);
 
-    const dataLines = frame.split(/\r?\n/).filter((line) => line.startsWith('data:'));
-    for (const line of dataLines) {
-      const payload = line.replace(/^data:\s*/, '').trim();
+    const lines = frame.split(/\r?\n/);
+    const dataLines = [];
+    for (const line of lines) {
+      if (line.startsWith('data:')) {
+        let raw = line.substring(5);
+        if (raw.startsWith(' ')) raw = raw.substring(1);
+        dataLines.push(raw);
+      }
+    }
+
+    if (dataLines.length > 0) {
+      let rawPayload = dataLines.join('\n');
+
+      // 🚀 核心修复：由于后端切片烂，可能会拼出 3 个以上的空行，强制折叠为 2 个（1个空行）
+      rawPayload = rawPayload.replace(/\n{3,}/g, '\n\n');
+
+      let payload = rawPayload;
+      if (rawPayload.trim().startsWith('{') && rawPayload.trim().endsWith('}')) {
+        try {
+          const parsed = JSON.parse(rawPayload);
+          payload = parsed.choices?.[0]?.delta?.content ?? parsed.content ?? rawPayload;
+        } catch {}
+      }
+
       if (payload) onData(payload);
     }
 
@@ -315,44 +402,84 @@ const sendTextChat = async (prompt) => {
 
   // 打字机效果
   let charQueue = [];
-  let typingTimer = null;
+  let rafId = null;
+  let isDone = false;
+  let lastTime = 0;
 
-  const displayNextChar = () => {
+  const displayNextChar = (timestamp) => {
     if (charQueue.length === 0) {
-      typingTimer = null;
+      rafId = null;
+      // 只有当内容全部打完，且收到了后端结束信号，才将 loading 设为 false
+      // 这保证了流式结束瞬间，代码块能完美切换到带行号的最终排版
+      if (isDone) {
+        chatList.value[msgIndex].loading = false;
+      }
       return;
     }
 
-    const char = charQueue.shift();
 
-    chatList.value[msgIndex].content += char;
+    if (!lastTime) lastTime = timestamp;
+    const deltaTime = timestamp - lastTime;
+    
+    // 🚀 核心优化：动态判定是否需要“加速追赶”
+    // 如果队列积压超过 300 字，或者当前已显示的文本超过 3000 字，进入“极速模式”
+    const contentLen = chatList.value[msgIndex].content.length;
+    const isUrgent = charQueue.length > 300 || contentLen > 3000;
 
-    typingTimer = setTimeout(displayNextChar, 30);
+    // 极速模式 16ms 刷新一次，普通模式 33ms 刷新一次
+    if (deltaTime > (isUrgent ? 16 : 33)) {
+      lastTime = timestamp;
+
+      let take = 1;
+      if (isUrgent) {
+        // 极速模式：一次吐 100 个字，迅速追平进度，避免延迟
+        take = Math.min(charQueue.length, 100);
+      } else {
+        // 普通模式：根据积压量自适应速度
+        const queueLen = charQueue.length;
+        if (queueLen > 100) take = 10;
+        else if (queueLen > 50) take = 5;
+        else if (queueLen > 10) take = 3;
+      }
+
+      let chunk = '';
+      const actualTake = Math.min(take, charQueue.length);
+      for (let i = 0; i < actualTake; i++) chunk += charQueue.shift();
+
+      chatList.value[msgIndex].content += chunk;
+    }
+
+    // 使用 rAF 代替 setTimeout，与浏览器重绘同步，更丝滑
+    // requestAnimationFrame是浏览器提供的一个专门用于动画和高频页面更新的 API
+    rafId = requestAnimationFrame(displayNextChar);
   };
 
   const appendSseText = (textChunk) => {
     sseBuffer = parseSseChunk(textChunk, sseBuffer, (payload) => {
       if (payload === '[DONE]') {
-        chatList.value[msgIndex].loading = false;
+        isDone = true;
         streaming.value = false;
+        if (!rafId && charQueue.length === 0) {
+          chatList.value[msgIndex].loading = false;
+        }
         return;
       }
 
       if (!receivedFirstChunk) {
         receivedFirstChunk = true;
-        chatList.value[msgIndex].loading = false;
+        // 注意：这里不把 loading 设为 false，因为我们还需要 loading 状态来判断是否处于流式中
       }
 
       for (const char of payload) {
         charQueue.push(char);
       }
 
-      if (!typingTimer) {
-        displayNextChar();
+      if (!rafId) {
+        lastTime = 0; // 重置计时器
+        rafId = requestAnimationFrame(displayNextChar);
       }
     });
   };
-
   abortController = new AbortController();
   streaming.value = true;
   loading.value = true;
@@ -392,8 +519,11 @@ const sendTextChat = async (prompt) => {
     if (sseBuffer.trim()) {
       parseSseChunk(sseBuffer + '\n\n', '', (payload) => {
         if (payload === '[DONE]') {
-          chatList.value[msgIndex].loading = false;
+          isDone = true;
           streaming.value = false;
+          if (!rafId && charQueue.length === 0) {
+            chatList.value[msgIndex].loading = false;
+          }
           return;
         }
 
@@ -401,16 +531,16 @@ const sendTextChat = async (prompt) => {
           charQueue.push(char);
         }
 
-        if (!typingTimer) {
-          displayNextChar();
+        if (!rafId) {
+          lastTime = 0; // 重置计时器
+          rafId = requestAnimationFrame(displayNextChar);
         }
       });
     }
   } catch (err) {
-    if (typingTimer) {
-      clearTimeout(typingTimer);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
     }
-
     throw err;
   }
 };
@@ -529,6 +659,11 @@ const handleSend = async () => {
     abortController = null;
     streaming.value = false;
     loading.value = false;
+    // 兜底：把最后一条 assistant 的 loading 复位
+    const last = chatList.value[chatList.value.length - 1];
+    if (last && last.role === 'assistant' && last.loading) {
+      last.loading = false;
+    }
     // 内容完全接收后，强制滚动到底部
     await nextTick();
     if (scrollRef.value) {

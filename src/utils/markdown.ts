@@ -11,7 +11,7 @@ const md = new MarkdownIt({
 const escapeHtml = md.utils.escapeHtml;
 
 // ================= 2. 代码块：高亮 + 语言标签 + 复制按钮 =================
-md.renderer.rules.fence = (tokens: any[], idx: number, options: any, env: any) => {
+md.renderer.rules.fence = (tokens: any[], idx: number, _options: any, env: any) => {
   const token = tokens[idx];
   const info = (token.info || '').trim();
   const lang = info.split(/\s+/)[0] || '';
@@ -138,7 +138,7 @@ export function renderMarkdown(raw: string, env: any = {}) {
       .replace(/>/g, '&gt;');
 
     // 简单处理代码块（保留黑底，但不去高亮不去切分行号，极大降低 DOM 数量）
-    html = html.replace(/```(.*?)\n([\s\S]*?)(```|$)/g, (_, lang, code) => {
+    html = html.replace(/```(.*?)\n([\s\S]*?)(```|$)/g, (_, _lang, code) => {
       return `<pre class="md-code-pre streaming"><code>${code}</code></pre>`;
     });
 

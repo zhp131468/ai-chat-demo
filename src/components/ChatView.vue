@@ -49,7 +49,19 @@
               />
             </div>
             <div v-if="item.status" class="image-status">{{ item.status }}</div>
-            <div v-if="item.content" class="markdown-body" v-html="getRenderedHtml(item)"></div>
+            <div class="markdown-body">
+              <!-- 1. 已经排版好的历史块：完全静态，不参与重新渲染，性能极佳 -->
+              <div
+                v-for="(blockHtml, bIdx) in item.blocks || []"
+                :key="'block-' + bIdx"
+                v-html="blockHtml"
+              ></div>
+              <!-- 2. 正在打字的活动块：走极速纯文本或半截逻辑 -->
+              <div
+                v-if="item.content"
+                v-html="renderMarkdown(item.content, { isStreaming: item.loading })"
+              ></div>
+            </div>
           </div>
         </div>
       </div>
@@ -146,24 +158,6 @@ const visualContextLabel = computed(() => {
   return '当前模式：纯文本对话';
 });
 
-// 用 WeakMap 缓存已完成消息的渲染结果，避免每次 patch 都重复 render
-const htmlCache = new WeakMap();
-
-const getRenderedHtml = (item) => {
-  if (!item?.content) return '';
-
-  // 已完成的消息：命中缓存直接返回
-  if (!item.loading) {
-    const cached = htmlCache.get(item);
-    if (cached && cached.content === item.content) return cached.html;
-    const html = renderMarkdown(item.content); // 这里改成正确的 renderMarkdown
-    htmlCache.set(item, { content: item.content, html });
-    return html;
-  }
-
-  // 流式中的消息：实时渲染，禁用行号（防止 DOM 标签被切断导致错位）
-  return renderMarkdown(item.content, { isStreaming: true });
-};
 // 增加复制代码处理
 const handleRenderedClick = async (event) => {
   const target = event.target instanceof Element ? event.target : null;
@@ -228,7 +222,6 @@ const scrollToBottom = async () => {
 
   await nextTick();
   if (scrollRef.value) {
-    // scrollRef.value.scrollTop = scrollRef.value.scrollHeight;
     // 使用原生平滑滚动，浏览器底层会优化重排
     scrollRef.value.scrollTo({
       top: scrollRef.value.scrollHeight,
@@ -313,7 +306,60 @@ const switchToTextMode = () => {
   removeSelectedImage();
   setEditImage('');
 };
+// 新增：智能切分完整的 Markdown 块
+const extractAndRenderBlocks = (item) => {
+  let text = item.content;
+  if (!text) return;
 
+  let newBlocksText = [];
+  let inFence = false;
+  let fenceChar = '';
+
+  const lines = text.split('\n');
+  let currentBlock = '';
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const isLast = i === lines.length - 1;
+
+    // 识别代码块边界
+    const fMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (fMatch) {
+      if (!inFence) {
+        inFence = true;
+        fenceChar = fMatch[1][0];
+      } else if (fMatch[1][0] === fenceChar) {
+        inFence = false;
+      }
+    }
+
+    if (isLast) {
+      currentBlock += line;
+    } else {
+      currentBlock += line + '\n';
+
+      // 如果遇到空行，且不在代码块内部，说明一个完整的段落/代码块结束了
+      if (!inFence && line.trim() === '' && currentBlock.trim() !== '') {
+        newBlocksText.push(currentBlock);
+        currentBlock = '';
+        // 跳过后续多余的空行
+        while (i + 1 < lines.length && lines[i + 1].trim() === '') {
+          i++;
+        }
+      }
+    }
+  }
+
+  // 将完整块直接渲染为静态 HTML 存入数组
+  if (newBlocksText.length > 0) {
+    if (!item.blocks) item.blocks = [];
+    newBlocksText.forEach((t) => {
+      // 注意：这里传 isStreaming: false，意味着立刻进行高亮和加行号
+      item.blocks.push(renderMarkdown(t, { isStreaming: false }));
+    });
+    item.content = currentBlock;
+  }
+};
 const parseSseChunk = (chunk, sseBuffer, onData) => {
   let buffer = sseBuffer + chunk;
   let frameEndIndex = buffer.indexOf('\n\n');
@@ -412,30 +458,33 @@ const sendTextChat = async (prompt) => {
       // 只有当内容全部打完，且收到了后端结束信号，才将 loading 设为 false
       // 这保证了流式结束瞬间，代码块能完美切换到带行号的最终排版
       if (isDone) {
-        chatList.value[msgIndex].loading = false;
+        // 流式结束时，把最后剩下的尾巴也切成完美的块
+        const item = chatList.value[msgIndex];
+        if (item.content) {
+          if (!item.blocks) item.blocks = [];
+          item.blocks.push(renderMarkdown(item.content, { isStreaming: false }));
+          item.content = '';
+        }
+        item.loading = false;
       }
       return;
     }
 
-
     if (!lastTime) lastTime = timestamp;
-    const deltaTime = timestamp - lastTime;
-    
+    const elapsed = timestamp - lastTime;
     // 🚀 核心优化：动态判定是否需要“加速追赶”
     // 如果队列积压超过 300 字，或者当前已显示的文本超过 3000 字，进入“极速模式”
     const contentLen = chatList.value[msgIndex].content.length;
     const isUrgent = charQueue.length > 300 || contentLen > 3000;
-
     // 极速模式 16ms 刷新一次，普通模式 33ms 刷新一次
-    if (deltaTime > (isUrgent ? 16 : 33)) {
+    if (elapsed > (isUrgent ? 16 : 33)) {
       lastTime = timestamp;
 
       let take = 1;
-      if (isUrgent) {
-        // 极速模式：一次吐 100 个字，迅速追平进度，避免延迟
-        take = Math.min(charQueue.length, 100);
-      } else {
-        // 普通模式：根据积压量自适应速度
+      // 极速模式：一次吐 100 个字，迅速追平进度，避免延迟
+      if (isUrgent) take = Math.min(charQueue.length, 100);
+      else {
+      // 普通模式：根据积压量自适应速度
         const queueLen = charQueue.length;
         if (queueLen > 100) take = 10;
         else if (queueLen > 50) take = 5;
@@ -447,13 +496,14 @@ const sendTextChat = async (prompt) => {
       for (let i = 0; i < actualTake; i++) chunk += charQueue.shift();
 
       chatList.value[msgIndex].content += chunk;
-    }
 
-    // 使用 rAF 代替 setTimeout，与浏览器重绘同步，更丝滑
-    // requestAnimationFrame是浏览器提供的一个专门用于动画和高频页面更新的 API
+      // 🚀 核心调用：每次更新后，立刻检查有没有可以切分的完整段落
+      extractAndRenderBlocks(chatList.value[msgIndex]);
+    }
+      // 使用 rAF 代替 setTimeout，与浏览器重绘同步，更丝滑
+      // requestAnimationFrame是浏览器提供的一个专门用于动画和高频页面更新的 API
     rafId = requestAnimationFrame(displayNextChar);
   };
-
   const appendSseText = (textChunk) => {
     sseBuffer = parseSseChunk(textChunk, sseBuffer, (payload) => {
       if (payload === '[DONE]') {
@@ -690,6 +740,7 @@ onBeforeUnmount(() => {
   width: 100%;
   max-width: 900px;
   height: 100vh;
+  overflow: hidden; /* 防止整个网页出现滚动条 */
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -711,6 +762,8 @@ onBeforeUnmount(() => {
 
 .chat-content {
   flex: 1;
+  overflow-y: auto; /* 只在内部滚动 */
+  scroll-behavior: smooth; /* 让滚动更平滑 */
   padding: 16px;
   overflow-y: auto;
   background-color: #fafafa;

@@ -83,6 +83,10 @@
   word-break: normal;
   overflow-wrap: normal;
 }
+.markdown-body pre, 
+.markdown-body .md-code-block {
+  min-height: 50px; /* 预占位 */
+}
 /* ================= 行内代码 ================= */
 .markdown-body .md-inline-code {
   background: #f2f4f7;

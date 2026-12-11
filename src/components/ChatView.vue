@@ -1,7 +1,7 @@
 <template>
   <div class="chat-container">
     <div class="chat-header">
-      <h2>Vue3 AI 流式对话 Demo</h2>
+      <h2>Vue3 AI 多模态流式对话与图像编辑 Demo</h2>
       <div class="header-btn">
         <el-button v-if="streaming" type="warning" size="small" @click="stopStream">停止输出</el-button>
         <el-button type="danger" size="small" @click="clearChat">清空对话</el-button>
@@ -103,7 +103,7 @@
         v-model="inputText"
         type="textarea"
         :rows="3"
-        placeholder="输入内容回车发送，支持上传图片后做识图或修图"
+        placeholder="输入内容回车发送，支持上传图片后做修图"
         @keyup.enter="handleSend"
         resize="none"
       />
@@ -409,9 +409,10 @@ const sendTextChat = async (prompt) => {
       if (!['user', 'assistant'].includes(item.role)) {
         return false;
       }
-
+      // 🚀 核心修复：优先使用 rawContent，防止因为分块渲染清空了 content 导致历史丢失
+      const actualContent = item.role === 'assistant' ? (item.rawContent || item.content) : item.content;
       // 过滤掉空消息、正在生成的消息
-      if (!item.content || !item.content.trim()) {
+      if (!actualContent || !actualContent.trim()) {
         return false;
       }
 
@@ -425,7 +426,8 @@ const sendTextChat = async (prompt) => {
     .slice(-40) // 最多保留最近 40 条消息，约 20 轮对话
     .map((item) => ({
       role: item.role,
-      content: item.content
+      // 🚀 核心修复：这里同样使用 actualContent
+      content: item.role === 'assistant' ? (item.rawContent || item.content) : item.content
     }));
 
   console.log('[聊天上下文]', historyMessages);
@@ -434,6 +436,7 @@ const sendTextChat = async (prompt) => {
   const aiMsgItem = {
     role: 'assistant',
     content: '',
+    rawContent: '', // 🚀 新增：用于保存完整的纯文本回答，供下次上下文使用
     images: [],
     loading: true,
     status: ''
@@ -519,6 +522,9 @@ const sendTextChat = async (prompt) => {
         receivedFirstChunk = true;
         // 注意：这里不把 loading 设为 false，因为我们还需要 loading 状态来判断是否处于流式中
       }
+
+      // 🚀 新增：在给打字机塞字符的同时，后台悄悄记录完整的原始文本
+      chatList.value[msgIndex].rawContent += payload;
 
       for (const char of payload) {
         charQueue.push(char);
@@ -612,6 +618,7 @@ const sendImageEdit = async (prompt, imageDataUrl) => {
   const aiMsgItem = {
     role: 'assistant',
     content: '',
+    rawContent: '', // 🚀 加上这个
     images: [],
     loading: true,
     status: '📤 图片上传完成'
@@ -649,7 +656,10 @@ const sendImageEdit = async (prompt, imageDataUrl) => {
   try {
     const response = await responsePromise;
     console.log('[状态3] 设置为完成');
-    chatList.value[msgIndex].content = response?.text || '图片已生成';
+    const responseText = response?.text || '图片已生成';
+    // 🚀 同步更新
+    chatList.value[msgIndex].content = responseText;
+    chatList.value[msgIndex].rawContent = responseText; 
     chatList.value[msgIndex].images = Array.isArray(response?.images) ? response.images : [];
     chatList.value[msgIndex].status = `✅ 图片生成完成，耗时 ${imageElapsed.value} 秒`;
     setEditImage(chatList.value[msgIndex].images[0] || imageDataUrl);

@@ -7,11 +7,9 @@
  * @FilePath: \vue3+AI+Demo\ai-chat-demo\src\App.vue
 -->
 <script setup lang="ts">
-// import ChatDemo from './components/ChatDemo.vue'
 import ChatView from './components/ChatView.vue';
 </script>
 
 <template>
-  <!-- <ChatDemo /> -->
   <ChatView />
 </template>
